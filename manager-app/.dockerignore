@@ -1,0 +1,10 @@
+.env*
+!.env.example
+.git
+.github
+.idea
+.next
+node_modules
+npm-debug.log*
+yarn-error.log*
+README.md

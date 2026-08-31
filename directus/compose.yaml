@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: make-smeta-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5433:5432"
+    volumes:
+      - make_smeta_postgres_data:/var/lib/postgresql/data
+      - ../database/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
+      - ../database/002_catalog_seed.sql:/docker-entrypoint-initdb.d/002_catalog_seed.sql:ro
+      - ../database/003_directus_metadata.sql:/docker-entrypoint-initdb.d/003_directus_metadata.sql:ro
+      - ../database/004_starter_bundle.sql:/docker-entrypoint-initdb.d/004_starter_bundle.sql:ro
+      - ../database/005_inventory_sources.sql:/docker-entrypoint-initdb.d/005_inventory_sources.sql:ro
+      - ../database/006_catalog_sources_seed.sql:/docker-entrypoint-initdb.d/006_catalog_sources_seed.sql:ro
+      - ../database/007_estimate_person_shift.sql:/docker-entrypoint-initdb.d/007_estimate_person_shift.sql:ro
+      - ../database/008_rental_day_coefficients.sql:/docker-entrypoint-initdb.d/008_rental_day_coefficients.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  directus:
+    image: directus/directus:12.3.1
+    container_name: make-smeta-directus
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8055:8055"
+    environment:
+      SECRET: ${DIRECTUS_SECRET}
+      ADMIN_EMAIL: ${DIRECTUS_ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${DIRECTUS_ADMIN_PASSWORD}
+      DB_CLIENT: pg
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      PUBLIC_URL: http://localhost:8055
+      WEBSOCKETS_ENABLED: "true"
+      TELEMETRY: "false"
+    volumes:
+      - ./uploads:/directus/uploads
+      - ./extensions:/directus/extensions
+    restart: unless-stopped
+
+volumes:
+  make_smeta_postgres_data:
+    name: make_smeta_postgres_data
