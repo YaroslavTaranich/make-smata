@@ -3,6 +3,7 @@ import { ArrowLeft, PackagePlus, Search, Shuffle } from "lucide-react";
 import {
   addBundleAlternative,
   addBundleItem,
+  createEstimateFromBundle,
   deleteBundleItem,
   updateBundleItem,
 } from "@/app/actions";
@@ -94,6 +95,42 @@ export default async function BundleEditorPage({
           </Badge>
         </div>
       </header>
+      {bundle.active && items.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Создать смету из комплекта</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ActionForm action={createEstimateFromBundle} className="grid gap-3 md:grid-cols-2">
+              <input type="hidden" name="bundle_id" value={bundle.id} />
+              <label className="grid gap-1">
+                Клиент
+                <Input name="customer_name" maxLength={500} required />
+              </label>
+              <label className="grid gap-1">
+                Описание мероприятия
+                <Input name="description" maxLength={10000} required defaultValue={bundle.name} />
+              </label>
+              <label className="grid gap-1">
+                Дни аренды
+                <Input
+                  name="duration_days"
+                  type="number"
+                  min={1}
+                  max={365}
+                  defaultValue={1}
+                  required
+                />
+              </label>
+              <label className="grid gap-1">
+                Число гостей
+                <Input name="guests" type="number" min={0} max={1000000} />
+              </label>
+              <SubmitButton>Создать черновик</SubmitButton>
+            </ActionForm>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

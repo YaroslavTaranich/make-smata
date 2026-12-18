@@ -18,6 +18,9 @@ services:
       - ../database/006_catalog_sources_seed.sql:/docker-entrypoint-initdb.d/006_catalog_sources_seed.sql:ro
       - ../database/007_estimate_person_shift.sql:/docker-entrypoint-initdb.d/007_estimate_person_shift.sql:ro
       - ../database/008_rental_day_coefficients.sql:/docker-entrypoint-initdb.d/008_rental_day_coefficients.sql:ro
+      - ../database/009_bundle_estimates.sql:/docker-entrypoint-initdb.d/009_bundle_estimates.sql:ro
+      - ../database/010_starter_backline.sql:/docker-entrypoint-initdb.d/010_starter_backline.sql:ro
+      - ../database/011_page_leads.sql:/docker-entrypoint-initdb.d/011_page_leads.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s

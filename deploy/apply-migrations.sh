@@ -10,6 +10,10 @@ SQL
 
 for migration in /migrations/[0-9][0-9][0-9]_*.sql; do
   filename=$(basename "$migration")
+  # Only used on a fresh staging volume when importing a pre-009 catalog.
+  if [ -n "${MIGRATE_THROUGH:-}" ] && [ "${filename%%_*}" -gt "$MIGRATE_THROUGH" ]; then
+    break
+  fi
   applied=$(psql -v ON_ERROR_STOP=1 -tAc \
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '$filename')")
 

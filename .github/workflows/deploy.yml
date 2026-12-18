@@ -30,6 +30,12 @@ jobs:
           cache: yarn
           cache-dependency-path: manager-app/yarn.lock
 
+      - name: Check backup rotation and local WebDAV
+        working-directory: deploy/backup
+        run: |
+          bash test-remote-backup-retention.sh
+          bash test-webdav.sh
+
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
@@ -38,6 +44,9 @@ jobs:
 
       - name: Run ESLint
         run: yarn lint
+
+      - name: Run tests
+        run: yarn test
 
       - name: Build application
         run: yarn build

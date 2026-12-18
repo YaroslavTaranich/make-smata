@@ -81,6 +81,7 @@ services:
       directus:
         condition: service_healthy
     environment:
+      FOURSTAGE_INTEGRATION_TOKEN: ${FOURSTAGE_INTEGRATION_TOKEN:-}
       DIRECTUS_URL: http://directus:8055
       DIRECTUS_ADMIN_EMAIL: ${DIRECTUS_ADMIN_EMAIL}
       DIRECTUS_ADMIN_PASSWORD: ${DIRECTUS_ADMIN_PASSWORD}
