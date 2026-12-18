@@ -22,7 +22,7 @@ BACKUP_RECIPIENT=age1...
 REMOTE_BACKUP_ROTATION_APPLY=no
 ```
 
-3. Из каталога Make Smeta установите [службу](../deploy/backup/make-smeta-backup.service) и [таймер](../deploy/backup/make-smeta-backup.timer). Сверьте User=deploy и WorkingDirectory=/opt/make-smeta с сервером и при необходимости измените в /etc/systemd/system.
+3. Сохраните рабочий каталог /opt/make-smeta и стабильный путь deploy/backup. Если он уже настроен, продуктовый выпуск его не меняет. При новой установке отдельно скопируйте deploy/backup из проверенного комплекта в /opt/make-smeta/deploy/backup. Не запускайте таймер из временной папки версии, чтобы сохранить общий путь backups/yandex. Из каталога Make Smeta установите [службу](../deploy/backup/make-smeta-backup.service) и [таймер](../deploy/backup/make-smeta-backup.timer). Сверьте User=deploy и WorkingDirectory=/opt/make-smeta с сервером и при необходимости измените в /etc/systemd/system.
 
 ```bash
 sudo install -m 644 deploy/backup/make-smeta-backup.{service,timer} /etc/systemd/system/

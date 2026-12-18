@@ -25,7 +25,7 @@ Make Smeta — рабочее место менеджера проката об�
 - `directus/` — локальное Docker Compose окружение Directus/PostgreSQL.
 - `compose.production.yaml` — production-топология для VPS.
 - `deploy/` — Caddy, применение миграций и безопасный сценарий релиза.
-- `.github/workflows/deploy.yml` — CI/CD: проверка, сборка образа, публикация в GHCR и обновление VPS.
+- `.github/workflows/deploy.yml` — CI/CD: проверка, сборка образа, опциональная публикация в GHCR и упаковка конфигурации без доступа к VPS.
 - `scripts/` — импорт и служебная настройка Directus. Это не runtime-код менеджерского приложения.
 - `.local/` — локальные эксперименты и интеграции, исключённые из Git. Текущий прототип n8n хранится в `.local/n8n/` и не входит в релиз.
 
@@ -101,4 +101,4 @@ yarn build
 
 Production запускается только через `compose.production.yaml`. PostgreSQL, Directus и Caddy не публикуют внутренние порты; наружу открыты только `80/443` Caddy. Данные находятся в именованных volumes. Перед каждым обновлением `deploy/deploy.sh` создаёт dump PostgreSQL, применяет новые миграции и ждёт health checks.
 
-Полная первичная настройка, секреты GitHub и восстановление данных описаны в `DEPLOYMENT.md`.
+Настройка, выбор релиза по digest, совместимый возврат Manager и резервирование описаны в `DEPLOYMENT.md`.

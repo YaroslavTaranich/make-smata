@@ -75,7 +75,7 @@ services:
       - frontend
 
   manager:
-    image: ${MANAGER_IMAGE}
+    image: ${MANAGER_IMAGE:?Use the release manifest}
     restart: unless-stopped
     depends_on:
       directus:

@@ -6,17 +6,11 @@
 
 Production состоит из PostgreSQL, Directus, Next.js и Caddy. Caddy автоматически получает TLS-сертификаты, менеджерский интерфейс защищён Basic Auth, а Directus использует собственный экран входа.
 
-## Что происходит при push в `main`
+## Выпуск артефактов
 
-1. GitHub Actions устанавливает зависимости с lock-файлом.
-2. Проверяет Prettier, ESLint, тесты расчёта и production-сборку.
-3. Собирает минимальный Next.js standalone Docker image.
-4. Публикует image с тегами commit SHA и `latest` в GHCR.
-5. Передаёт на VPS Compose, Caddyfile, migration runner и SQL-миграции.
-6. VPS создаёт резервную копию PostgreSQL, применяет только новые миграции и запускает новый image.
-7. Деплой завершается успешно только после health checks Directus и приложения.
+[Workflow](.github/workflows/deploy.yml) проверяет PR, push в main и ручной запуск. Node 24, Yarn 1, тесты резервирования, форматирование, ESLint, тесты и сборка Next.js, затем Buildx на Ubuntu. Доступ к VPS из workflow удалён. По умолчанию публикация выключена. Только для main при переменной репозитория `MAKE_SMETA_PUBLISH=true` после успешной сборки публикуются образ GHCR с уникальным тегом версии и артефакт Actions с конфигурацией и SHA-256. Сборка рассчитана на linux/amd64. Перед выбором другой платформы повторите проверки.
 
-Изменение кода не перезаписывает рабочие данные: PostgreSQL, загрузки Directus и сертификаты Caddy находятся в именованных Docker volumes.
+Версия — `<полный SHA>-<run_id>-<run_attempt>`. Внутри `make-smeta-<версия>.tar.gz` лежит каталог версии с [манифестом и сценарием выпуска](deploy/release.py), production Compose, shared overlay, обоими Caddyfile, SQL, runner, backup и шаблоном env. Файлы читаются из Git на SHA сборки. В release.json указаны commit, API, ссылка Manager вида `ghcr.io/<owner>/make-smeta-manager@sha256:<64 hex>` из Buildx, хеши файлов и SQL. Тег для установки не используется. До истечения срока хранения Actions перенесите архив и контрольную сумму в доверенное хранилище. Сохраняйте обе версии в GHCR и локально. Контрольная сумма проверяет целостность, происхождение проверяйте по доверенному запуску CI.
 
 ## 1. Подготовьте DNS и VPS
 
@@ -34,22 +28,22 @@ sudo chown "$USER":"$USER" /opt/make-smeta
 
 ## 2. Один раз настройте production environment
 
-До первого запуска workflow один раз передайте на VPS production-конфигурацию из локальной копии репозитория:
+Для установки нужны Python 3.9+, Docker Compose с поддержкой `--wait` и `!reset`, готовые артефакты и доступ к registry. На общем VPS согласуйте вход и сети по [инструкции](docs/first-vps.md). Не запускайте второй прокси на занятых портах.
 
-```bash
-cd /path/to/make-smeta
-tar -czf /tmp/make-smeta-bootstrap.tar.gz \
-  compose.production.yaml deploy database .env.production.example
-scp /tmp/make-smeta-bootstrap.tar.gz VPS_USER@VPS_HOST:/tmp/
-ssh VPS_USER@VPS_HOST \
-  'tar -xzf /tmp/make-smeta-bootstrap.tar.gz -C /opt/make-smeta && chmod +x /opt/make-smeta/deploy/*.sh'
-```
-
-После этого создайте production environment:
+После отдельного разрешения на установку поместите скачанные архив и .sha256 в /opt/make-smeta. Задайте VERSION по доверенному выпуску. Проверьте совпадение commit и digest в манифесте с CI. Не распаковывайте повторно поверх имеющейся версии.
 
 ```bash
 cd /opt/make-smeta
-cp .env.production.example .env.production
+set -eu
+umask 077
+archive="make-smeta-${VERSION:?}.tar.gz"
+sha256sum -c "$archive.sha256"
+mkdir -p releases
+mkdir "releases/$VERSION"
+tar -xzf "$archive" -C releases
+cat "releases/$VERSION/release.json"
+# Только при первой настройке
+test -f .env.production || cp "releases/$VERSION/.env.production.example" .env.production
 chmod 600 .env.production
 ```
 
@@ -72,59 +66,35 @@ MANAGER_BASIC_AUTH_HASH='$2a$14$...'
 
 ## 3. Дайте VPS доступ к Docker image
 
-Самый простой вариант — сделать пакет `make-smeta-manager` публичным в настройках Packages GitHub. Для приватного пакета один раз выполните на VPS вход с fine-grained token, имеющим только `read:packages`:
+Для приватного пакета настройте вход пользователя установки в ghcr.io с правом чтения пакета. Не передавайте ключи VPS в продуктовый CI. Секреты хранятся в .env.production вне releases. Удалите старое значение MANAGER_IMAGE, сценарий сам передаёт ссылку из манифеста. Запускайте из чистого окружения без экспортированных переменных Compose и продукта.
+
+## 4. Установка и возврат
+
+Из /opt/make-smeta после подготовки окружения и проверки места выполните одну операцию. Блокировка .deploy-lock общая для всех версий Make Smeta. Не совмещайте её с бэкапом, изменением схемы или обновлением соседнего продукта.
 
 ```bash
-echo 'GITHUB_TOKEN' | docker login ghcr.io -u GITHUB_USER --password-stdin
+"releases/$VERSION/deploy/deploy.sh" deploy
+cat state.json
+docker ps --filter label=com.docker.compose.project=make-smeta
 ```
 
-Docker сохранит credential пользователя деплоя; передавать registry token в workflow не потребуется.
+Проект Compose сохраняет имя make-smeta и тома. Перед миграциями создаётся закрытый дамп PostgreSQL в backups с проверкой оглавления. Срок локального хранения 14 дней. На первом запуске проверяйте исходную историю базы отдельно, особенно при переходе со старой установки. SQL разрешено только добавлять в конец. После изменения схемы Directus перезапускается. Manager проходит /api/health с чтением через Directus. При первичной установке запускается Caddy без пересоздания существующего контейнера. В дальнейшем его маршруты и контейнер не обновляются. Сохраните каталог исходного bind mount Caddy, даже если версия вышла из пары. Обновление прокси, PostgreSQL, Directus и смену режима сети планируйте отдельно.
 
-## 4. Настройте GitHub Environment
-
-Если каталог ещё не является Git-репозиторием, создайте приватный репозиторий GitHub и отправьте ветку `main`. Не добавляйте файлы, исключённые корневым `.gitignore`:
-
-```bash
-git init -b main
-git add .
-git commit -m "Prepare Make Smeta release"
-git remote add origin git@github.com:OWNER/REPOSITORY.git
-git push -u origin main
-```
-
-Затем создайте environment `production` и добавьте secrets:
-
-- `VPS_HOST` — IP или hostname VPS;
-- `VPS_PORT` — SSH-порт, обычно `22`;
-- `VPS_USER` — пользователь деплоя;
-- `VPS_SSH_KEY` — приватный ключ Ed25519;
-- `VPS_KNOWN_HOSTS` — проверенная строка host key сервера.
-
-Получить строку `known_hosts` с доверенной машины:
-
-```bash
-ssh-keyscan -p 22 your-vps.example.com
-```
-
-Сверьте fingerprint с консолью провайдера VPS до добавления значения. При нестандартном каталоге создайте repository variable `VPS_PATH`; значение по умолчанию — `/opt/make-smeta`.
-
-## 5. Первый запуск
-
-Откройте GitHub Actions → `Verify and deploy` → `Run workflow`. На пустом PostgreSQL migration runner последовательно применит все файлы из `database/` и запишет их в `schema_migrations`.
-
-Проверка на VPS:
+После успеха атомарно обновляется state.json с current, previous, хешами манифестов и снимками структуры в виде SHA-256. Первый выпуск не имеет previous. Не удаляйте каталоги, образы и состояние. Повторный deploy текущей версии проверяет и запускает Manager без ротации. Для возврата выполните отдельную команду.
 
 ```bash
 cd /opt/make-smeta
-docker compose --env-file .env.production -f compose.production.yaml ps
-docker compose --env-file .env.production -f compose.production.yaml logs --tail=100 manager directus caddy
+current=$(python3 -c 'import json; print(json.load(open("state.json"))["current"])')
+"releases/$current/deploy/deploy.sh" rollback
 ```
 
-После этого каждый push в `main` автоматически выпускает новую версию.
+Откат меняет только Manager и использует Compose из previous. После успеха указатели меняются местами. Нужны одинаковые имена и содержимое SQL, совпадение с живым schema_migrations и совпадение структуры по pg_dump -s -O -x. Из вывода удаляются случайные ключи restrict. Смена версии pg_dump или изменение схемы вручную может потребовать отдельной проверки. Если запуск Manager завершился ошибкой при совместимой схеме, сценарий пытается вернуть последний успешный Manager и сообщает ошибку. При отказе миграции, расхождении схемы, прерывании операции или отсутствии предыдущей версии проверьте фактические контейнеры, схему и state.json. Остановите следующие релизы до сверки. После частично применённых миграций нужен отдельный план исправления вперёд. Снимайте оставшуюся блокировку только после проверки процессов.
+
+Откат не запускает миграции и не восстанавливает базу. Восстановление из копии — отдельная аварийная процедура на изолированных томах со сверкой всех новых заявок и смет. См. [резервирование](docs/backup.md) и [локальный отчёт](docs/i2-release.md).
 
 ## Интеграция с 4stage
 
-Сервер 4stage обращается к Next.js Make Smeta по HTTPS. Make Smeta обращается к Directus по внутренней сети Docker, используя серверные реквизиты `DIRECTUS_ADMIN_EMAIL` и `DIRECTUS_ADMIN_PASSWORD`. Directus подключается к PostgreSQL по `DB_HOST=postgres` с реквизитами базы. 4stage использует собственную базу для Payload. Порт PostgreSQL Make Smeta в production остаётся во внутренней сети.
+В совместном режиме 4stage обращается к http://smeta-manager:3000 в закрытой сети, а общий Caddy отвечает 404 на публичные интеграционные запросы. В отдельном режиме используется HTTPS. Make Smeta обращается к Directus по внутренней сети Docker, используя серверные реквизиты `DIRECTUS_ADMIN_EMAIL` и `DIRECTUS_ADMIN_PASSWORD`. Directus подключается к PostgreSQL по `DB_HOST=postgres` с реквизитами базы. 4stage использует собственную базу для Payload. Порт PostgreSQL Make Smeta в production остаётся во внутренней сети.
 
 Для маршрутов `/api/integration/*` Make Smeta проверяет заголовок `Authorization: Bearer <token>`. На остальных маршрутах менеджерского домена Caddy требует Basic Auth. Для каждого окружения задайте отдельный случайный токен, например через `openssl rand -hex 32`. Один и тот же токен для конкретного окружения хранится на сервере Make Smeta как `FOURSTAGE_INTEGRATION_TOKEN` и на сервере 4stage. В браузер и Git передавать его не нужно.
 
@@ -146,8 +116,8 @@ FIRST_STAGE_SMOKE=1 SITE_URL=http://127.0.0.1:35480 \
 
 ### Затем выпуск
 
-1. После совместного локального прогона добавьте production-токен в `.env.production` на VPS Make Smeta и в серверное окружение 4stage. Базовый URL Make Smeta на стороне 4stage должен использовать HTTPS.
-2. Сначала выпустите Make Smeta через существующий workflow. Он создаст резервную копию PostgreSQL, применит миграции и дождётся проверок готовности. При первом выпуске интеграции перезапустите Directus после миграций, чтобы перечитать схему, и перезагрузите конфигурацию Caddy, если контейнер продолжает работать со старым Caddyfile.
+1. После совместного локального прогона добавьте production-токен в `.env.production` на VPS Make Smeta и в серверное окружение 4stage. Выберите базовый URL по режиму сети.
+2. Сначала установите проверенный комплект Make Smeta по инструкции выше. Сверьте маршруты Caddy.
 3. На production проверьте чтение списка комплектов с серверным токеном, ответ `401` без токена и Basic Auth на менеджерских страницах.
 4. Выпустите 4stage. Проверьте получение комплекта в CMS, затем отправьте одну согласованную тестовую заявку и проверьте черновик и уведомление менеджеру. После проверки опубликуйте пилотные предложения.
 
@@ -155,43 +125,7 @@ FIRST_STAGE_SMOKE=1 SITE_URL=http://127.0.0.1:35480 \
 
 Начальные SQL-файлы создают каталог, но не содержат все оперативные изменения и сметы из локальной базы. Если на VPS нужна точная копия текущего состояния, переносите её один раз вручную, а не через CI.
 
-Создайте dump локально:
-
-```bash
-cd directus
-docker compose exec -T postgres sh -c \
-  'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
-  > make-smeta-current.dump
-scp make-smeta-current.dump VPS_USER@VPS_HOST:/opt/make-smeta/
-```
-
-Сначала выполните обычный первый deploy, чтобы создать `schema_migrations`. Затем остановите приложение и восстановите dump. Команда ниже заменяет production-базу данными из dump, поэтому перед ней обязательно сохраните автоматический backup из `/opt/make-smeta/backups`:
-
-Важно: после полного восстановления Directus использует администратора и хеш пароля из dump. Значения `DIRECTUS_ADMIN_EMAIL` и `DIRECTUS_ADMIN_PASSWORD` в `.env.production` должны соответствовать этой учётной записи, иначе менеджерское приложение не сможет подключиться к Directus.
-
-```bash
-cd /opt/make-smeta
-docker compose --env-file .env.production -f compose.production.yaml stop manager directus
-docker compose --env-file .env.production -f compose.production.yaml exec -T postgres \
-  pg_restore --clean --if-exists --no-owner \
-  -U make_smeta -d make_smeta < make-smeta-current.dump
-MANAGER_IMAGE="$(grep '^MANAGER_IMAGE=' .env.production | cut -d= -f2-)" ./deploy/deploy.sh
-```
-
-Если имя базы или пользователь отличаются, замените `make_smeta` в команде значениями из `.env.production`.
-
-## Резервные копии и откат
-
-Перед релизом создаётся `backups/postgres-YYYYMMDDTHHMMSSZ.dump`; файлы старше 14 дней удаляются. Дополнительно настройте копирование backup за пределы VPS.
-
-Откат приложения не требует отката данных: укажите предыдущий SHA image и запустите deploy:
-
-```bash
-cd /opt/make-smeta
-MANAGER_IMAGE=ghcr.io/OWNER/make-smeta-manager:PREVIOUS_SHA ./deploy/deploy.sh
-```
-
-SQL-миграции автоматически назад не откатываются. Для аварийного восстановления остановите приложение и восстановите нужный dump через `pg_restore`.
+Восстанавливайте данные на отдельном закрытом стенде до открытия трафика. Проверьте соответствие реквизитов Directus, schema_migrations, UUID комплектов, заявок и медиа по [плану переноса](docs/first-vps.md#4-перенос-и-приёмка). Не заменяйте рабочую БД поверх новых записей.
 
 ## Важные ограничения текущего релиза
 
