@@ -1,0 +1,15 @@
+[Unit]
+Description=Back up Make Smeta and 4stage to Yandex Disk
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=deploy
+WorkingDirectory=/opt/make-smeta
+EnvironmentFile=/etc/make-smeta-backup.env
+ExecStart=/usr/bin/bash deploy/backup/backup.sh run
+UMask=0077
+TimeoutStartSec=2h
+PrivateTmp=true

@@ -1,0 +1,45 @@
+{
+  email {$ACME_EMAIL}
+}
+
+(defaults) {
+  encode zstd gzip
+  header {
+    -Server
+    X-Content-Type-Options nosniff
+    Referrer-Policy strict-origin-when-cross-origin
+    X-Frame-Options SAMEORIGIN
+  }
+}
+
+{$SITE_DOMAIN} {
+  import defaults
+  reverse_proxy stage-proxy:8080 {
+    header_up X-Real-IP {remote_host}
+  }
+}
+
+www.{$SITE_DOMAIN} {
+  redir https://{$SITE_DOMAIN}{$PUBLIC_PORT_SUFFIX:}{uri} permanent
+}
+
+{$CMS_DOMAIN} {
+  import defaults
+  reverse_proxy stage-cms:3000
+}
+
+{$APP_DOMAIN} {
+  import defaults
+  @integration path /api/integration /api/integration/*
+  handle @integration {
+    respond 404
+  }
+  handle {
+    basic_auth {
+      {$MANAGER_BASIC_AUTH_USER} {$MANAGER_BASIC_AUTH_HASH}
+    }
+    reverse_proxy manager:3000 {
+      header_up -Authorization
+    }
+  }
+}

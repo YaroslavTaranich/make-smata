@@ -1,0 +1,8 @@
+# Local rehearsal only
+services:
+  caddy:
+    environment:
+      PUBLIC_PORT_SUFFIX: "${PUBLIC_PORT_SUFFIX:-:38443}"
+    ports: !override
+      - "127.0.0.1:${PREVIEW_HTTP:-38080}:80"
+      - "127.0.0.1:${PREVIEW_HTTPS:-38443}:443"

@@ -14,12 +14,14 @@ import { CatalogFilter } from "@/components/catalog-filter";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/input";
+import { rentalCoefficient } from "@/lib/bundle-calculation";
 import { directus } from "@/lib/directus";
 import { estimateStatusClasses, estimateStatusLabels } from "@/lib/estimate-status";
 import { groupEstimateItems } from "@/lib/estimate-sections";
 import { money } from "@/lib/utils";
 
 type Estimate = {
+  website_request_id: string | null;
   id: string;
   public_id: string;
   status: string;
@@ -35,6 +37,13 @@ type Estimate = {
   discount_rub: string;
   total_rub: string;
   manager_notes: string | null;
+  parsed_request?: {
+    website?: { title: string; url: string; priceFromRub?: number; reviewRider: boolean };
+    venue?: string;
+    comment?: string;
+    performer?: string;
+    rider?: string;
+  };
 };
 type EstimateItem = {
   id: string;
@@ -48,6 +57,7 @@ type EstimateItem = {
   uses_rental_coefficients: boolean;
   line_total_rub: string;
   is_manual: boolean;
+  warnings?: string[];
   catalog_item_id: {
     category_id: { code: string; name: string; sort_order: number } | null;
   } | null;
@@ -70,13 +80,6 @@ function rentalCoefficientBreakdown(days: number) {
   if (days === 2) return "1,0 + 0,6";
   if (days === 3) return "1,0 + 0,6 + 0,5";
   return `1,0 + 0,6 + 0,5 + 0,4 × ${days - 3}`;
-}
-
-function rentalCoefficient(days: number) {
-  if (days <= 1) return 1;
-  if (days === 2) return 1.6;
-  if (days === 3) return 2.1;
-  return 2.1 + (days - 3) * 0.4;
 }
 
 function MobileEstimateItem({
@@ -190,10 +193,10 @@ export default async function EstimateEditorPage({
   const [{ data: estimate }, { data: items }, { data: catalog }, { data: categories }] =
     await Promise.all([
       directus<Estimate>(
-        `/items/estimates/${id}?fields=id,public_id,status,customer_name,customer_email,customer_phone,original_request,event_date,event_type,guests_count,duration_days,subtotal_rub,discount_rub,total_rub,manager_notes`,
+        `/items/estimates/${id}?fields=id,website_request_id,public_id,status,customer_name,customer_email,customer_phone,original_request,event_date,event_type,guests_count,duration_days,subtotal_rub,discount_rub,total_rub,manager_notes,parsed_request`,
       ),
       directus<EstimateItem[]>(
-        `/items/estimate_items?limit=-1&sort=sort_order,created_at&filter[estimate_id][_eq]=${id}&fields=id,item_name_snapshot,item_id_snapshot,quantity,unit_snapshot,unit_price_rub,duration_multiplier,billing_mode,uses_rental_coefficients,line_total_rub,is_manual,catalog_item_id.category_id.code,catalog_item_id.category_id.name,catalog_item_id.category_id.sort_order`,
+        `/items/estimate_items?limit=-1&sort=sort_order,created_at&filter[estimate_id][_eq]=${id}&fields=id,item_name_snapshot,item_id_snapshot,quantity,unit_snapshot,unit_price_rub,duration_multiplier,billing_mode,uses_rental_coefficients,line_total_rub,is_manual,warnings,catalog_item_id.category_id.code,catalog_item_id.category_id.name,catalog_item_id.category_id.sort_order`,
       ),
       directus<CatalogItem[]>(`/items/catalog_items?${catalogQuery}`),
       directus<Category[]>(
@@ -201,6 +204,8 @@ export default async function EstimateEditorPage({
       ),
     ]);
   const sections = groupEstimateItems(items);
+  const request = estimate.parsed_request;
+  const website = request?.website;
 
   return (
     <div className="mx-auto max-w-7xl space-y-7">
@@ -258,6 +263,52 @@ export default async function EstimateEditorPage({
           </div>
         </div>
       </header>
+      {website && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              {estimate.website_request_id ? (
+                <Link
+                  className="underline underline-offset-4"
+                  href={`/leads/${estimate.website_request_id}`}
+                >
+                  Заявка с сайта 4stage
+                </Link>
+              ) : (
+                "Заявка с сайта 4stage"
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 break-words">
+            <p className="font-medium">{website.title}</p>
+            <p>{website.url}</p>
+            {website.priceFromRub !== undefined && <p>На сайте от {money(website.priceFromRub)}</p>}
+            {website.reviewRider && <p className="font-medium">Уточнить по райдеру</p>}
+            {request?.venue && <p>Площадка — {request.venue}</p>}
+            {request?.performer && <p>Исполнитель — {request.performer}</p>}
+            {request?.comment && <p className="whitespace-pre-wrap">{request.comment}</p>}
+            {request?.rider && <p className="whitespace-pre-wrap">Райдер — {request.rider}</p>}
+          </CardContent>
+        </Card>
+      )}
+      {items.some((item) => item.warnings?.length) && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Предварительный итог требует проверки</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="list-disc space-y-1 pl-5">
+              {items
+                .filter((item) => item.warnings?.length)
+                .map((item) => (
+                  <li key={item.id}>
+                    {item.item_name_snapshot} — {item.warnings?.join(", ")}
+                  </li>
+                ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="flex flex-col gap-4 pt-4 sm:flex-row sm:items-end sm:justify-between sm:pt-5">

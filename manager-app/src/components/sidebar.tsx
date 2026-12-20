@@ -7,6 +7,7 @@ import {
   FileText,
   FolderTree,
   Handshake,
+  Inbox,
   LayoutDashboard,
   PackageOpen,
   Settings,
@@ -19,6 +20,7 @@ const links = [
   ["/categories", "Категории", FolderTree],
   ["/partners", "Партнёры", Handshake],
   ["/bundles", "Комплекты", PackageOpen],
+  ["/leads", "Заявки", Inbox],
   ["/estimates", "Сметы", FileText],
 ] as const;
 
@@ -80,7 +82,7 @@ export function Sidebar() {
       </aside>
       <nav
         aria-label="Основная навигация"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-slate-200 bg-white/95 px-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 border-t border-slate-200 bg-white/95 px-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur md:hidden"
       >
         {links.map(([href, label, Icon]) => {
           const active = href === "/" ? pathname === href : pathname.startsWith(href);

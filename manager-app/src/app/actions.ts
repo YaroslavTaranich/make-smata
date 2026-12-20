@@ -1,9 +1,63 @@
 "use server";
 
+import { rentalCoefficient } from "@/lib/bundle-calculation";
+import {
+  bundleEstimateInput,
+  loadBundleSnapshot,
+  saveBundleEstimate,
+} from "@/lib/bundle-estimates";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { directus } from "@/lib/directus";
 import type { ActionState } from "@/lib/action-state";
+import { draftFromLead, draftSchema, leadStatusSchema } from "@/lib/leads";
+import { redirect } from "next/navigation";
+
+const leadUpdate = z.object({
+  id: z.uuid(),
+  status: leadStatusSchema.nullable(),
+  manager_notes: z.string().trim().max(10000),
+});
+
+export async function updateLead(_: ActionState, formData: FormData): Promise<ActionState> {
+  const input = leadUpdate.safeParse({
+    id: formData.get("id"),
+    status: formData.get("status") || null,
+    manager_notes: formData.get("manager_notes"),
+  });
+  if (!input.success) return failure(new Error("Проверьте статус и заметки"));
+  const { id, status, manager_notes } = input.data;
+  try {
+    await directus(`/items/website_estimate_requests/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, manager_notes: manager_notes || null }),
+    });
+    revalidatePath("/leads");
+    revalidatePath(`/leads/${id}`);
+    return success("Заявка сохранена");
+  } catch {
+    return failure(new Error("Не удалось сохранить заявку. Повторите попытку."));
+  }
+}
+
+export async function createLeadEstimate(_: ActionState, formData: FormData): Promise<ActionState> {
+  const input = draftSchema.safeParse(Object.fromEntries(formData));
+  if (!input.success) return failure(new Error("Проверьте комплект, срок аренды и описание"));
+  let estimate;
+  try {
+    estimate = await draftFromLead(input.data);
+    if (!estimate) return failure(new Error("Укажите задачу или выберите доступный комплект"));
+  } catch {
+    return failure(
+      new Error("Не удалось создать смету. Проверьте комплект или повторите попытку."),
+    );
+  }
+  revalidatePath("/leads");
+  revalidatePath(`/leads/${input.data.id}`);
+  revalidatePath("/estimates");
+  revalidatePath("/");
+  redirect(`/estimates/${estimate.id}`);
+}
 
 function success(message: string, href?: string): ActionState {
   return { status: "success", message, nonce: Date.now(), href };
@@ -16,13 +70,6 @@ function failure(error: unknown): ActionState {
         ? error.message
         : "Не удалось сохранить изменения";
   return { status: "error", message, nonce: Date.now() };
-}
-
-function rentalCoefficient(days: number) {
-  if (days <= 1) return 1;
-  if (days === 2) return 1.6;
-  if (days === 3) return 2.1;
-  return 2.1 + (days - 3) * 0.4;
 }
 
 function categoryUsesRentalCoefficients(categoryCode: string) {
@@ -754,6 +801,32 @@ export async function duplicateEstimate(_: ActionState, formData: FormData): Pro
     revalidatePath("/estimates");
     revalidatePath("/");
     return success(`Создан новый черновик ${copy.public_id}`, `/estimates/${copy.id}`);
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function createEstimateFromBundle(
+  _: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  try {
+    const input = bundleEstimateInput.parse({
+      bundleId: formData.get("bundle_id"),
+      customerName: formData.get("customer_name"),
+      description: formData.get("description"),
+      durationDays: Number(formData.get("duration_days")),
+      guests: formData.get("guests") ? Number(formData.get("guests")) : undefined,
+    });
+    const bundle = await loadBundleSnapshot(input.bundleId);
+    if (!bundle?.items.length) throw new Error("Выберите активный комплект с позициями");
+    const estimate = await saveBundleEstimate(
+      { ...input, eventType: bundle.event_type ?? undefined },
+      bundle.items,
+    );
+    revalidatePath("/estimates");
+    revalidatePath("/");
+    return success(`Черновик ${estimate.public_id} создан`, `/estimates/${estimate.id}`);
   } catch (error) {
     return failure(error);
   }

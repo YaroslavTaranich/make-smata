@@ -1,0 +1,34 @@
+# Overlay for compose.production.yaml. Paths are relative to the first file.
+services:
+  manager:
+    environment:
+      FOURSTAGE_INTEGRATION_TOKEN: ${FOURSTAGE_INTEGRATION_TOKEN:?Set shared integration token}
+    networks:
+      integration:
+        aliases: [smeta-manager]
+
+  caddy:
+    depends_on: !reset {}
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN}
+      CMS_DOMAIN: ${CMS_DOMAIN:?Set CMS_DOMAIN}
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN}
+      MANAGER_BASIC_AUTH_USER: ${MANAGER_BASIC_AUTH_USER:?Set manager user}
+      MANAGER_BASIC_AUTH_HASH: ${MANAGER_BASIC_AUTH_HASH:?Set manager password hash}
+    volumes:
+      - ./deploy/Caddyfile.shared:/etc/caddy/Caddyfile:ro
+    networks:
+      edge: {}
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/apps/http/servers/"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:?Set EDGE_NETWORK}
+  integration:
+    external: true
+    name: ${INTEGRATION_NETWORK:?Set INTEGRATION_NETWORK}

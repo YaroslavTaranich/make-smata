@@ -5,7 +5,8 @@
 {$APP_DOMAIN} {
   encode zstd gzip
 
-  basic_auth {
+  @manager_pages not path /api/integration/*
+  basic_auth @manager_pages {
     {$MANAGER_BASIC_AUTH_USER} {$MANAGER_BASIC_AUTH_HASH}
   }
 
