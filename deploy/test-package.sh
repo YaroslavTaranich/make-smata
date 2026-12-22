@@ -6,20 +6,32 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 commit=$(git rev-parse HEAD)
 version="$commit-1-1"
-repo=ghcr.io/local/make-smeta-manager
+repo=ghcr.io/yaroslavtaranich/make-smeta-manager-private
 image="$repo@sha256:$(printf '%064d' 1)"
-if ./deploy/deploy.sh package "$version" "$repo:$commit" "$out"; then exit 1; fi
+reject() {
+  if ./deploy/deploy.sh package "$1" "$2" "$out" 2>"$out/error"; then exit 1; fi
+  grep -F "$3" "$out/error"
+}
+for bad in "$repo:$commit" "$repo:latest" "${image%?}g" "${image%?}" \
+  "${image/yaroslavtaranich/other}" "${image/-private/}" "${image/-private/-other}"; do
+  reject "$version" "$bad" "Expected Manager repository@sha256 digest"
+done
+reject "bad-1-1" "$image" "Invalid version"
+reject "$(printf '%040d' 0)-1-1" "$image" "Build commit mismatch"
 ./deploy/deploy.sh package "$version" "$image" "$out"
 cd "$out"
 shasum -a 256 -c "make-smeta-$version.tar.gz.sha256"
 mkdir releases
 tar -xzf "make-smeta-$version.tar.gz" -C releases
+printf x >> "make-smeta-$version.tar.gz"
+if shasum -a 256 -c "make-smeta-$version.tar.gz.sha256"; then exit 1; fi
 cd "releases/$version"
 test ! -e .env.production
 export MANAGER_IMAGE="$repo:latest"
 export FOURSTAGE_INTEGRATION_TOKEN=test MANAGER_BASIC_AUTH_HASH=test
 python3 -B - "$image" <<'PY'
 from pathlib import Path
+import hashlib
 import json
 import shutil
 import subprocess
@@ -59,6 +71,30 @@ with patch.object(Release, "compose"), patch.object(Release, "prepare"), \
     else:
         raise AssertionError("Failed release reported success")
 
+# Model an I2 installation pinned before the repository change.
+legacy = json.loads((folder / "release.json").read_text())
+legacy["manager"] = legacy["manager"].replace("-private@", "@")
+raw = json.dumps(legacy).encode()
+(folder / "release.json").write_bytes(raw)
+try:
+    Release(base, folder.name, False)
+except SystemExit as exc:
+    assert "Expected Manager" in str(exc)
+else:
+    raise AssertionError("Unpinned legacy release accepted")
+saved = json.loads(state)
+saved["manifest"] = hashlib.sha256(raw).hexdigest()
+(base / "state.json").write_text(json.dumps(saved))
+with patch.object(Release, "compose"), patch.object(Release, "prepare"), \
+     patch.object(Release, "backup"), patch.object(Release, "structure", return_value="same"), \
+     patch.object(Release, "history", return_value=sorted(release.sql)), patch.object(Release, "start"):
+    switch(base, "deploy", other.name)
+    switch(base, "rollback", other.name)
+    restored = json.loads((base / "state.json").read_text())
+    assert restored["current"] == folder.name and restored["previous"] == other.name
+    assert restored["manifest"] == saved["manifest"]
+
+(folder / "release.json").write_text(json.dumps(manifest(folder, sys.argv[1])))
 Path("deploy/Caddyfile").write_text("changed")
 try:
     Release(base, folder.name, False)

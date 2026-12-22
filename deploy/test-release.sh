@@ -41,8 +41,8 @@ set -eu
 [[ $I2_ID =~ ^i2-[a-f0-9]{12}$ ]] || exit 2
 local_image() {
   case "$1" in
-    ghcr.io/local/make-smeta-manager@sha256:aaaaaaaa*) echo "$I2_ID:a";;
-    ghcr.io/local/make-smeta-manager@sha256:bbbbbbbb*) echo "$I2_ID:b";;
+    ghcr.io/yaroslavtaranich/make-smeta-manager-private@sha256:aaaaaaaa*) echo "$I2_ID:a";;
+    ghcr.io/yaroslavtaranich/make-smeta-manager-private@sha256:bbbbbbbb*) echo "$I2_ID:b";;
     *) exit 2;;
   esac
 }
@@ -85,7 +85,7 @@ make_release() {
   git -c user.name=I2 -c user.email=i2@example.com commit -qm "$1"
   version="$(git rev-parse HEAD)-1-1"
   digest=$(printf '%064d' 0 | tr 0 "$2")
-  ./deploy/deploy.sh package "$version" "ghcr.io/local/make-smeta-manager@sha256:$digest" "$work"
+  ./deploy/deploy.sh package "$version" "ghcr.io/yaroslavtaranich/make-smeta-manager-private@sha256:$digest" "$work"
   (cd "$work" && shasum -a 256 -c "make-smeta-$version.tar.gz.sha256")
   tar xzf "$work/make-smeta-$version.tar.gz" -C "$work/releases"
 }
@@ -113,7 +113,7 @@ PY
 }
 make_release one a
 one=$version
-if ./deploy/deploy.sh package "$one" "ghcr.io/local/make-smeta-manager:latest" "$work/bad" 2>"$work/error"; then exit 1; fi
+if ./deploy/deploy.sh package "$one" "ghcr.io/yaroslavtaranich/make-smeta-manager-private:latest" "$work/bad" 2>"$work/error"; then exit 1; fi
 grep -F 'Expected Manager repository@sha256 digest' "$work/error"
 run_release "$one" deploy
 check "$one" "" a one

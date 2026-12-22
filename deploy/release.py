@@ -11,7 +11,8 @@ import tempfile
 import time
 
 VERSION = r"[0-9a-f]{40}-[0-9]+-[0-9]+"
-IMAGE = r"ghcr\.io/[a-z0-9-]+/make-smeta-manager@sha256:[0-9a-f]{64}"
+REPOSITORY = "ghcr.io/yaroslavtaranich/make-smeta-manager-private"
+LEGACY_REPOSITORY = "ghcr.io/yaroslavtaranich/make-smeta-manager"
 FILES = [
     "compose.production.yaml", ".env.production.example", "deploy/deploy.sh",
     "deploy/release.py", "deploy/apply-migrations.sh", "deploy/compose.shared.yaml",
@@ -28,9 +29,11 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def manifest(folder, image):
+def manifest(folder, image, *, installed=False):
     require(re.fullmatch(VERSION, folder.name), "Invalid release version")
-    require(re.fullmatch(IMAGE, image), "Expected Manager repository@sha256 digest")
+    repo, _, digest = image.partition("@sha256:")
+    require((repo == REPOSITORY or (installed and repo == LEGACY_REPOSITORY))
+            and re.fullmatch(r"[0-9a-f]{64}", digest), "Expected Manager repository@sha256 digest")
     files = {str(p.relative_to(folder)): sha(p.read_bytes())
              for p in sorted(folder.rglob("*")) if p.is_file() and p != folder / "release.json"}
     migrations = [p for p in files if p.startswith("database/")]
@@ -66,15 +69,18 @@ def package(version, image, output):
 
 
 class Release:
-    def __init__(self, base, version, shared):
+    def __init__(self, base, version, shared, *, expected=None):
         require(re.fullmatch(VERSION, version), "Invalid release pointer")
         self.folder = base / "releases" / version
         self.version = version
         raw = (self.folder / "release.json").read_bytes()
         self.checksum = sha(raw)
+        # Only state-pinned current/previous may refer to the former public package.
+        if expected is not None:
+            require(self.checksum == expected, "Installed manifest changed")
         data = json.loads(raw)
         self.image = data["manager"]
-        require(data == manifest(self.folder, self.image), "Release checksum mismatch")
+        require(data == manifest(self.folder, self.image, installed=expected is not None), "Release checksum mismatch")
         self.sql = {Path(p).name: digest for p, digest in data["files"].items()
                     if p.startswith("database/")}
         self.schema = data["schema"]
@@ -139,12 +145,14 @@ def switch(base, action, version):
     shared = "SHARED_VPS=1" in env
     state = base / "state.json"
     saved = json.loads(state.read_text()) if state.exists() else {}
-    current = Release(base, saved["current"], shared) if state.exists() else None
+    current = (Release(base, saved["current"], shared, expected=saved["manifest"])
+               if state.exists() else None)
     if action == "rollback":
         require(current and saved["previous"] and version == current.version,
                 "Run rollback from current with previous")
         version = saved["previous"]
-    target = Release(base, version, shared)
+    target = Release(base, version, shared,
+                     expected=saved["previous_manifest"] if action == "rollback" else None)
     if current:
         require(current.checksum == saved["manifest"], "Current manifest changed")
         if version == saved["previous"]:

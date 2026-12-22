@@ -12,7 +12,9 @@ WORKDIR /app
 RUN corepack enable
 
 COPY --from=dependencies /app/node_modules ./node_modules
-COPY . .
+COPY package.json yarn.lock tsconfig.json next.config.ts postcss.config.mjs ./
+COPY src ./src
+COPY public ./public
 RUN yarn build
 
 FROM node:24-alpine AS runner
